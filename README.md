@@ -17,7 +17,7 @@
 ## 다음에 정할 것
 
 - 녹음 방식: 상시 녹음 vs. 버튼/스케줄 기반 녹음
-- STT 엔진: 로컬 모델(예: Whisper 계열) vs. API
+- STT 엔진: 로컬 모델(예: Whisper 계열) vs. API — 로컬 후보 비교는 [`bench/stt`](bench/stt/README.md)를 봐요
 - 분석 엔진: 로컬 LLM vs. API LLM
 - 출력 형식: 마크다운 템플릿, 노션/Obsidian 연동 등
 - 실행 환경: macOS 기준 (launchd 스케줄러 사용 가능)
