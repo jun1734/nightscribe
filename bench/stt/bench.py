@@ -188,8 +188,9 @@ def run_whisper_cli(cli, model, wav, threads):
     """whisper-cli는 파일마다 모델을 새로 불러와요. 그 시간은 로그에서 읽어 빼요."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out"
+        # -nt(시각 끄기)는 쓰지 않아요. 긴 녹음에서 문장이 통째로 빠져요. -otxt에는 어차피 시각이 안 들어가요.
         command = [cli, "-m", model, "-f", str(wav), "-l", "ko", "-t", str(threads)]
-        command += ["-bs", "1", "-bo", "1", "-mc", "0", "-nt", "-otxt", "-of", str(out)]
+        command += ["-bs", "1", "-bo", "1", "-mc", "0", "-otxt", "-of", str(out)]
         start = time.perf_counter()
         done = subprocess.run(command, capture_output=True, text=True, errors="replace")
         elapsed = time.perf_counter() - start

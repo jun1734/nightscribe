@@ -52,6 +52,7 @@ def fake_cli(tmp_path, body):
 def test_whisper_cli_subtracts_load_time(tmp_path):
     cli = fake_cli(
         tmp_path,
+        "assert '-nt' not in sys.argv  # 긴 녹음에서 문장이 빠져요\n"
         "import time; time.sleep(0.3)\n"
         "open(sys.argv[sys.argv.index('-of') + 1] + '.txt', 'w', encoding='utf-8').write('안녕')\n"
         "print('whisper_print_timings:     load time =   200.00 ms', file=sys.stderr)\n",

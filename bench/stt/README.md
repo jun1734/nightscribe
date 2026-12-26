@@ -92,5 +92,19 @@ caffeinate -i python bench.py run
 - 세 엔진 모두 한국어로 고정하고, 탐색은 greedy로 맞췄어요. mlx-whisper에 beam search가 없기 때문이에요. 다른 엔진은 beam search를 켜면 더 정확하고 느려질 수 있어요.
 - 숫자 정밀도는 위 표처럼 엔진마다 달라요. 같은 모델이어도 CER이 조금 다를 수 있어요.
 - 긴 침묵을 건너뛰는 기능(VAD)은 켜지 않았어요. 실제 업무 녹음은 침묵이 많아서 예상 시간과 다를 수 있어요.
-- **추측**: Intel Mac에서 `large-v3`는 밤새 끝내기에 너무 느릴 수 있어요. 그래서 기본값에서 뺐어요.
 - **추측**: Intel Mac의 AMD GPU는 결과가 불확실해서 Metal을 끄고 CPU로 재요.
+
+## 측정 기록: Intel iMac (2026-12-26)
+
+3.7GHz 6코어 Core i5, 메모리 32GB, macOS 15.8.5에서 쟀어요. 공개 음성 [FLEURS](https://huggingface.co/datasets/google/fleurs) 한국어를 이어 붙인 8.2분이에요.
+
+| 엔진 | 모델 | CER | 처리 시간 비율 | 8시간 녹음 예상 | 최대 메모리 |
+| --- | --- | --: | --: | --: | --: |
+| faster-whisper | large-v3-turbo | 5.9% | 0.25 | 2.0시간 | 3.3GB |
+| whisper.cpp | large-v3-turbo | 7.3% | 0.33 | 2.6시간 | 재지 않음 |
+| faster-whisper | large-v3 | 11.6% | 0.39 | 3.1시간 | 4.2GB |
+| faster-whisper | small | 19.7% | 0.07 | 0.6시간 | 1.7GB |
+
+- 문장을 또박또박 읽은 짧은 음성이라 실제 회의 녹음의 정확도와는 다를 수 있어요. `large-v3`가 `turbo`보다 나쁜 것도 이 표본에서의 결과예요.
+- 빌드나 Ollama가 CPU를 함께 쓸 때는 `large-v3-turbo`의 처리 시간 비율이 faster-whisper 0.30, whisper.cpp 0.60까지 올라갔어요(whisper.cpp 값은 `-nt`를 빼기 전에 쟀어요).
+- whisper.cpp의 다른 모델은 `-nt` 옵션 문제를 고친 뒤 다시 재지 않아서 뺐어요.
