@@ -190,6 +190,13 @@ def test_downloaded_stt_model_is_loaded_offline():
     assert calls == [True]
 
 
+def test_faster_whisper_can_decode_recording(recording):
+    # 설치된 PyAV와 faster-whisper가 서로 맞는지 모델 없이 확인해요.
+    from faster_whisper import decode_audio
+
+    assert len(decode_audio(str(recording))) == 32000
+
+
 def test_empty_sections_say_none():
     info = RecordingInfo(datetime(2026, 1, 2, 9, 30), 60)
     text = render_journal("a.m4a", info, SEGMENTS, Notes("요약"))

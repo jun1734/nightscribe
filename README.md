@@ -20,7 +20,7 @@
 
 ```sh
 uv sync
-ollama pull qwen3.5:4b          # 요약 모델, 약 4GB, 처음 한 번만
+ollama pull qwen3.5:4b          # 요약 모델, 3~4GB, 처음 한 번만
 uv run nightscribe 회의.m4a
 ```
 
