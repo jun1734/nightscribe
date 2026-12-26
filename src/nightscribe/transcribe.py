@@ -50,7 +50,14 @@ def transcribe(path: Path, model_name: str, language: str) -> list[Segment]:
     from faster_whisper import WhisperModel
 
     model = _load_model(WhisperModel, model_name)
-    segments, _ = model.transcribe(str(path), language=language, vad_filter=True)
+    # Mac에서 속도와 정확도를 잰 설정이에요. 앞 문장을 이어받지 않아야 긴 녹음에서 같은 말을 덜 반복해요.
+    segments, _ = model.transcribe(
+        str(path),
+        language=language,
+        vad_filter=True,
+        beam_size=1,
+        condition_on_previous_text=False,
+    )
     return [
         Segment(start=segment.start, text=text)
         for segment in segments
@@ -59,7 +66,7 @@ def transcribe(path: Path, model_name: str, language: str) -> list[Segment]:
 
 
 def _load_model(model_class, name: str):
-    options = {"device": "cpu", "compute_type": "int8"}
+    options = {"device": "cpu", "compute_type": "int8", "cpu_threads": os.cpu_count() or 4}
     # 받아 둔 모델이 있으면 네트워크에 전혀 접속하지 않아요.
     try:
         return model_class(name, local_files_only=True, **options)
