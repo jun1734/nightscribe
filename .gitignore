@@ -1,19 +1,49 @@
-# 녹음과 변환 결과는 절대 저장소에 올리지 않아요 (공개 저장소)
-/bench/stt/data/
-/bench/stt/results/
+# 공개 저장소예요. 녹음과 그 결과물, 비밀 키는 커밋하지 않아요.
+# 꼭 필요한 예외(예: 테스트용 샘플 음성)는 `git add -f`로 추가해요.
+
+# 로컬 데이터 폴더 (예상 이름이에요. 실제 저장 위치가 정해지면 맞춰요)
+# 맨 앞의 `/`는 루트에만 적용돼요. `src/` 아래의 같은 이름 폴더는 무시하지 않아요.
+/data/
+/recordings/
+/transcripts/
+/journals/
+/output/
+
+# 녹음 파일 (위치와 상관없이)
 *.wav
-*.m4a
 *.mp3
+*.m4a
 *.aac
-*.aiff
-*.caf
 *.flac
 *.ogg
+*.opus
+*.aif
+*.aiff
+*.caf
+*.amr
+*.wma
+*.webm
 *.mp4
-*.mov
 
-/bench/stt/vendor/
+# 변환된 텍스트 중 확장자로 구분되는 자막 형식
+# .txt, .json, .md는 문서나 설정과 겹쳐서 위의 폴더 규칙으로만 막아요.
+*.srt
+*.vtt
+
+# 비밀 키
+.env
+.env.*
+!.env.example
+/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+
+# Python과 macOS가 만드는 파일
 .venv/
 __pycache__/
 .pytest_cache/
+dist/
 .DS_Store
