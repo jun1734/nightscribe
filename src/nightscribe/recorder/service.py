@@ -122,7 +122,9 @@ class Recorder:
         self.config_error: str | None = None
         self.status = Status.OFF_HOURS
         self._config_mtime = self.config_path.stat().st_mtime
-        self._profile = VoiceProfile.load(home / "voice.json")
+        self._voice_path = home / "voice.json"
+        self._voice_mtime = self._voice_path.stat().st_mtime if self._voice_path.exists() else None
+        self._profile = VoiceProfile.load(self._voice_path)
         self._open_microphone = open_microphone
         self._make_analyzer = make_analyzer or (lambda: SpeechAnalyzer(home / "models"))
         self._make_analyzer()  # 모델이 없으면 켜자마자 알려요.
@@ -135,6 +137,7 @@ class Recorder:
 
     def update(self, around: Surroundings) -> Status:
         self._reload_config()
+        self._reload_voice()
         previous, self._updated_at = self._updated_at, around.now
         if previous and abs((around.now - previous).total_seconds()) > SLEPT_SECONDS:
             self._stop()
@@ -224,6 +227,20 @@ class Recorder:
         except (OSError, NightscribeError) as error:
             # 고치는 중일 수 있으니 마지막으로 읽은 설정으로 계속해요.
             self.config_error = str(error)
+
+    def _reload_voice(self) -> None:
+        """목소리를 다시 등록하면, 이전 목소리로 판별하던 녹음을 끝내고 새 목소리로 시작해요."""
+        try:
+            mtime = self._voice_path.stat().st_mtime
+            if mtime == self._voice_mtime:
+                return
+            profile = VoiceProfile.load(self._voice_path)
+        except (OSError, NightscribeError):
+            # 저장하는 도중일 수 있으니 이전 목소리로 계속하고 1초 뒤에 다시 읽어요.
+            return
+        self._voice_mtime = mtime
+        self._profile = profile
+        self._stop()
 
 
 def _log(message: str) -> None:
