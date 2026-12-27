@@ -1,0 +1,7 @@
+faster-whisper==1.2.1
+# av 19는 faster-whisper 1.2.1이 쓰는 인자를 없애서 녹음을 열지 못해요.
+av==15.1.0
+mlx-whisper==0.4.3; sys_platform == "darwin" and platform_machine == "arm64"
+rapidfuzz==4.0.1
+cmake>=3.28
+pytest>=8
