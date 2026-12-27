@@ -45,24 +45,30 @@ def read_recording_info(path: Path) -> RecordingInfo:
     return RecordingInfo(recorded_at=recorded_at, duration=duration)
 
 
-def transcribe(path: Path, model_name: str, language: str) -> list[Segment]:
+def transcribe(model, path: Path, language: str) -> list[Segment]:
+    # Mac에서 속도와 정확도를 잰 설정이에요. 앞 문장을 이어받지 않아야 긴 녹음에서 같은 말을 덜 반복해요.
+    try:
+        segments, _ = model.transcribe(
+            str(path),
+            language=language,
+            vad_filter=True,
+            beam_size=1,
+            condition_on_previous_text=False,
+        )
+        return [
+            Segment(start=segment.start, text=text)
+            for segment in segments
+            if (text := segment.text.strip())
+        ]
+    except (av.error.FFmpegError, OSError, RuntimeError, ValueError) as error:
+        raise NightscribeError(f"녹음을 텍스트로 바꾸지 못했어요: {path} ({error})") from error
+
+
+def load_model(name: str):
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     from faster_whisper import WhisperModel
 
-    model = _load_model(WhisperModel, model_name)
-    # Mac에서 속도와 정확도를 잰 설정이에요. 앞 문장을 이어받지 않아야 긴 녹음에서 같은 말을 덜 반복해요.
-    segments, _ = model.transcribe(
-        str(path),
-        language=language,
-        vad_filter=True,
-        beam_size=1,
-        condition_on_previous_text=False,
-    )
-    return [
-        Segment(start=segment.start, text=text)
-        for segment in segments
-        if (text := segment.text.strip())
-    ]
+    return _load_model(WhisperModel, name)
 
 
 def _load_model(model_class, name: str):

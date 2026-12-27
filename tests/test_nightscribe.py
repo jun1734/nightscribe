@@ -1,14 +1,15 @@
 import json
+import os
 import threading
 import wave
-from datetime import datetime
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 from nightscribe import cli, summarize, transcribe
 from nightscribe.errors import NightscribeError
-from nightscribe.journal import render_journal
+from nightscribe.journal import Entry, render_journal
 from nightscribe.summarize import Notes, split_chunks
 from nightscribe.transcribe import RecordingInfo, Segment
 
@@ -51,68 +52,126 @@ def reply(content, reason="stop", status=200):
     return status, json.dumps(content, ensure_ascii=False), reason
 
 
-@pytest.fixture
-def recording(tmp_path):
-    path = tmp_path / "회의.wav"
+def make_wav(path, recorded_at="2026-01-02T09:30", seconds=2):
     with wave.open(str(path), "wb") as audio:
         audio.setnchannels(1)
         audio.setsampwidth(2)
         audio.setframerate(16000)
-        audio.writeframes(b"\0\0" * 32000)
+        audio.writeframes(b"\0\0" * 16000 * seconds)
+    timestamp = datetime.fromisoformat(recorded_at).timestamp()
+    os.utime(path, (timestamp, timestamp))
     return path
 
 
 @pytest.fixture
-def run_cli(ollama, recording, tmp_path, monkeypatch):
+def folder(tmp_path):
+    path = tmp_path / "녹음"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def recording(folder):
+    return make_wav(folder / "회의.wav")
+
+
+@pytest.fixture
+def run_cli(ollama, folder, tmp_path, monkeypatch):
     """음성 인식만 고정된 결과로 바꾸고 나머지는 실제로 실행해요."""
-    calls = []
 
-    def fake_transcribe(*args):
-        calls.append(args)
-        return SEGMENTS
+    def fake_transcribe(model, path, language):
+        run.transcribed.append(path.name)
+        result = run.speech.get(path.name, SEGMENTS)
+        if isinstance(result, Exception):
+            raise result
+        return result
 
+    def run(*args):
+        return cli.main([*map(str, args or [folder]), "-o", str(run.out)])
+
+    monkeypatch.setattr(transcribe, "load_model", lambda name: None)
     monkeypatch.setattr(transcribe, "transcribe", fake_transcribe)
-    for function in (summarize.check_model, summarize.summarize):
+    for function in (summarize.check_model, summarize.summarize, summarize.merge_summaries):
         monkeypatch.setattr(function, "__defaults__", (ollama.url,))
-    out = tmp_path / "일지"
-
-    def run(*extra):
-        return cli.main([str(recording), "-o", str(out), *extra])
-
-    run.calls, run.out = calls, out
+    run.transcribed, run.speech, run.out = [], {}, tmp_path / "일지"
     return run
 
 
-def test_recording_becomes_journal(run_cli, ollama):
+def test_recording_becomes_journal(run_cli, ollama, recording):
     ollama.replies = [reply(NOTES)]
-    assert run_cli() == 0
-    [journal] = run_cli.out.glob("*-회의.md")
-    text = journal.read_text(encoding="utf-8")
-    assert "- 길이: 00:00:02" in text
-    assert "## 요약\n\n배포 일정을 정했어요." in text
+    assert run_cli(recording) == 0
+    text = (run_cli.out / "2026-01-02.md").read_text(encoding="utf-8")
+    assert text.startswith("# 2026-01-02 업무 일지\n\n- 녹음: 1개\n- 전체 길이: 00:00:02\n")
+    assert "## 하루 요약\n\n배포 일정을 정했어요." in text
     assert "## 결정 사항\n\n- 금요일 배포" in text
     assert "## 할 일\n\n- [ ] 문서 고치기" in text
+    assert "### 09:30 회의.wav (00:00:02)" in text
     assert "- [01:02:05] 제가 문서를 고칠게요." in text
+    assert text.count("배포 일정을 정했어요.") == 1
 
 
-def test_existing_journal_is_kept_unless_forced(run_cli, ollama):
-    ollama.replies = [reply(NOTES), reply({**NOTES, "summary": "새 요약"})]
+def test_recordings_are_grouped_into_one_journal_per_day(run_cli, ollama, folder):
+    make_wav(folder / "가.wav", "2026-01-02T15:00")
+    make_wav(folder / "나.wav", "2026-01-02T09:30")
+    make_wav(folder / "다.wav", "2026-01-03T10:00")
+    (folder / "메모.txt").write_text("녹음이 아니에요")
+    ollama.replies = [
+        reply({"summary": "오전", "decisions": ["금요일 배포"], "todos": ["문서"]}),
+        reply({"summary": "오후", "decisions": ["금요일 배포"], "todos": ["시험"]}),
+        reply({"summary": "하루 전체"}),
+        reply({**NOTES, "summary": "다음 날"}),
+    ]
     assert run_cli() == 0
+    assert run_cli.transcribed == ["나.wav", "가.wav", "다.wav"]
+    assert sorted(path.name for path in run_cli.out.iterdir()) == ["2026-01-02.md", "2026-01-03.md"]
+    text = (run_cli.out / "2026-01-02.md").read_text(encoding="utf-8")
+    assert "- 녹음: 2개\n- 전체 길이: 00:00:04" in text
+    assert "## 하루 요약\n\n하루 전체" in text
+    assert "## 결정 사항\n\n- 금요일 배포\n\n## 할 일\n\n- [ ] 문서\n- [ ] 시험\n" in text
+    assert text.index("### 09:30 나.wav") < text.index("오전") < text.index("### 15:00 가.wav") < text.index("오후")
+
+
+def test_existing_day_is_skipped_unless_forced(run_cli, ollama, folder, recording, capsys):
+    ollama.replies = [reply(NOTES), reply(NOTES), reply({**NOTES, "summary": "새 요약"})]
+    assert run_cli() == 0
+    make_wav(folder / "다음날.wav", "2026-01-03T10:00")
+    assert run_cli() == 0
+    assert "건너뛰어요" in capsys.readouterr().out
+    assert run_cli.transcribed == ["회의.wav", "다음날.wav"]
+    assert run_cli(recording, "--force") == 0
+    assert "새 요약" in (run_cli.out / "2026-01-02.md").read_text(encoding="utf-8")
+
+
+def test_one_bad_recording_does_not_stop_the_day(run_cli, ollama, folder, recording, capsys):
+    (folder / "깨짐.m4a").write_text("소리가 아니에요")
+    make_wav(folder / "실패.wav", "2026-01-02T11:00")
+    make_wav(folder / "조용함.wav", "2026-01-02T12:00")
+    run_cli.speech = {"실패.wav": NightscribeError("중간에 끊겼어요"), "조용함.wav": []}
+    ollama.replies = [reply(NOTES)]
     assert run_cli() == 1
-    assert len(run_cli.calls) == 1
-    assert run_cli("--force") == 0
-    [journal] = run_cli.out.iterdir()
-    assert "새 요약" in journal.read_text(encoding="utf-8")
+    text = (run_cli.out / "2026-01-02.md").read_text(encoding="utf-8")
+    assert "## 하루 요약\n\n배포 일정을 정했어요." in text
+    assert "### 11:00 실패.wav (00:00:02)\n\n> 문제가 있었어요: 중간에 끊겼어요" in text
+    assert "### 12:00 조용함.wav (00:00:02)\n\n말소리를 찾지 못했어요." in text
+    assert "깨짐.m4a" in capsys.readouterr().err
 
 
-def test_transcript_survives_summary_failure(run_cli, ollama, capsys):
+def test_day_without_speech_makes_no_journal(run_cli, recording):
+    run_cli.speech = {"회의.wav": []}
+    assert run_cli() == 0
+    assert list(run_cli.out.iterdir()) == []
+
+
+def test_transcript_survives_summary_failure(run_cli, ollama, recording):
     ollama.replies = [reply(NOTES, status=500)]
     assert run_cli() == 1
-    [journal] = run_cli.out.iterdir()
-    text = journal.read_text(encoding="utf-8")
+    text = (run_cli.out / "2026-01-02.md").read_text(encoding="utf-8")
     assert "요약하지 못했어요" in text
     assert "배포는 금요일에" in text
-    assert "전사문만 저장했어요" in capsys.readouterr().err
+
+
+def test_recording_given_twice_is_used_once(folder, recording):
+    assert cli.find_recordings([folder, recording]) == [recording]
 
 
 @pytest.mark.parametrize(
@@ -122,11 +181,11 @@ def test_transcript_survives_summary_failure(run_cli, ollama, capsys):
         ((200, {"remote_host": "https://ollama.com:443"}), "클라우드 모델"),
     ],
 )
-def test_unusable_model_stops_before_transcribing(run_cli, ollama, capsys, show, message):
+def test_unusable_model_stops_before_transcribing(run_cli, ollama, recording, capsys, show, message):
     ollama.show = show
     assert run_cli() == 1
     assert message in capsys.readouterr().err
-    assert run_cli.calls == []
+    assert run_cli.transcribed == []
     assert [path for path, _ in ollama.requests] == ["/api/show"]
 
 
@@ -198,8 +257,7 @@ def test_faster_whisper_can_decode_recording(recording):
 
 
 def test_empty_sections_say_none():
-    info = RecordingInfo(datetime(2026, 1, 2, 9, 30), 60)
-    text = render_journal("a.m4a", info, SEGMENTS, Notes("요약"))
-    assert text.startswith("# 2026-01-02 업무 일지\n")
+    entry = Entry("a.m4a", RecordingInfo(datetime(2026, 1, 2, 9, 30), 60), SEGMENTS, Notes("요약"))
+    text = render_journal(date(2026, 1, 2), [entry], "요약")
     assert "## 결정 사항\n\n없음" in text
     assert "## 할 일\n\n없음" in text
