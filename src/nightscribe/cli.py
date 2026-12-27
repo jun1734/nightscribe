@@ -8,6 +8,7 @@ from pathlib import Path
 from . import summarize, transcribe
 from .errors import NightscribeError
 from .journal import Entry, render_journal, transcript_lines
+from .recorder import RECORDINGS
 
 DEFAULT_STT_MODEL = "large-v3-turbo"
 DEFAULT_LLM_MODEL = "qwen3.5:4b"
@@ -136,7 +137,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         description="녹음을 이 컴퓨터 안에서 전사하고 요약해, 하루에 하나씩 마크다운 일지로 만들어요.",
     )
     parser.add_argument(
-        "recordings", type=Path, nargs="+", metavar="녹음", help="녹음 파일이나 녹음이 든 폴더. 여러 개도 돼요"
+        "recordings", type=Path, nargs="*", default=[RECORDINGS], metavar="녹음",
+        help=f"녹음 파일이나 녹음이 든 폴더. 여러 개도 돼요 (기본값: {RECORDINGS})",
     )
     parser.add_argument(
         "-o", "--output-dir", type=Path, default=Path("journals"), help="일지를 저장할 폴더 (기본값: %(default)s)"
