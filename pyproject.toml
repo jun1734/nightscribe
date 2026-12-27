@@ -1,7 +1,7 @@
 [project]
 name = "nightscribe"
 version = "0.1.0"
-description = "녹음 파일 하나를 로컬에서 전사하고 요약해 마크다운 일지로 만들어요"
+description = "근무 시간의 대화를 녹음하고, 로컬에서 전사하고 요약해 마크다운 일지로 만들어요"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -10,10 +10,16 @@ dependencies = [
     "faster-whisper>=1.2.1,<2",
     # 1.24부터 Intel Mac용 휠이 없어요.
     "onnxruntime<1.24; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "numpy>=2",
+    "pyobjc-framework-cocoa>=11; sys_platform == 'darwin'",
+    "pyobjc-framework-quartz>=11; sys_platform == 'darwin'",
+    "sherpa-onnx>=2.0.4,<3",
+    "sounddevice>=0.5.5",
 ]
 
 [project.scripts]
 nightscribe = "nightscribe.cli:main"
+nightscribe-recorder = "nightscribe.recorder.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
