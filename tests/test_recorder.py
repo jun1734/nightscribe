@@ -308,6 +308,23 @@ def test_config_change_applies_without_restart(desk):
     assert desk.recorder.config_error is None
 
 
+def test_new_enrollment_applies_without_restart(desk):
+    import os
+
+    desk.update()
+    path = desk.home / "voice.json"
+    VoiceProfile(OTHER).save(path)
+    os.utime(path, (1, 1))
+    desk.update()
+    desk.microphone.hear(1, seconds=3)  # 이전 목소리
+    time.sleep(0.1)
+    assert desk.update() is Status.LISTENING
+    desk.microphone.hear(2, seconds=3)  # 새로 등록한 목소리
+    desk.update_until(Status.SAVING)
+    path.write_text("{", encoding="utf-8")
+    assert desk.update() is Status.SAVING
+
+
 def test_recorder_needs_an_enrolled_voice(tmp_path):
     with pytest.raises(NightscribeError, match="enroll"):
         Recorder(tmp_path, None, FakeAnalyzer)
