@@ -40,3 +40,10 @@
 *.p12
 *.pfx
 credentials.json
+
+# Python과 macOS가 만드는 파일
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+.DS_Store
