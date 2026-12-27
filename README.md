@@ -10,6 +10,8 @@
 
 모든 처리는 로컬에서 이루어지는 것을 목표로 합니다. 녹음 데이터가 외부로 나가지 않도록 설계합니다.
 
+음성 변환 후보를 비교하는 시험은 [`bench/stt`](bench/stt/README.md)에 있어요.
+
 ## 상태
 
 - 초기 설정 단계. 아직 코드가 없습니다.
@@ -17,7 +19,7 @@
 ## 다음에 정할 것
 
 - 녹음 방식: 상시 녹음 vs. 버튼/스케줄 기반 녹음
-- STT 엔진: 로컬 모델(예: Whisper 계열) vs. API — 로컬 후보 비교는 [`bench/stt`](bench/stt/README.md)를 봐요
+- STT 엔진: 로컬 모델(예: Whisper 계열) vs. API
 - 분석 엔진: 로컬 LLM vs. API LLM
 - 출력 형식: 마크다운 템플릿, 노션/Obsidian 연동 등
 - 실행 환경: macOS 기준 (launchd 스케줄러 사용 가능)
