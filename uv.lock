@@ -326,6 +326,7 @@ dependencies = [
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
     { name = "sherpa-onnx" },
     { name = "sounddevice" },
+    { name = "truststore" },
 ]
 
 [package.dev-dependencies]
@@ -343,6 +344,7 @@ requires-dist = [
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=11" },
     { name = "sherpa-onnx", specifier = ">=2.0.4,<3" },
     { name = "sounddevice", specifier = ">=0.5.5" },
+    { name = "truststore", specifier = ">=0.10" },
 ]
 
 [package.metadata.requires-dev]

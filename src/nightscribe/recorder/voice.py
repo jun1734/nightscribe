@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import ssl
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,14 +47,18 @@ SPEAKER_MODEL = Model(
 
 
 def download_models(folder: Path) -> None:
+    import truststore
+
     folder.mkdir(parents=True, exist_ok=True)
+    # python.org에서 설치한 Python은 인증서가 비어 있을 수 있어서 macOS의 인증서를 써요.
+    context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     for model in (SPEECH_MODEL, SPEAKER_MODEL):
         path = folder / model.name
         if path.exists():
             continue
         print(f"모델을 내려받아요. 처음 한 번만 필요해요: {model.name}", flush=True)
         try:
-            with urllib.request.urlopen(model.url, timeout=60) as response:
+            with urllib.request.urlopen(model.url, timeout=60, context=context) as response:
                 data = response.read()
         except OSError as error:
             raise NightscribeError(f"모델을 내려받지 못했어요: {error}") from error
