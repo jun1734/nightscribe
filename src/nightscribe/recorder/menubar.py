@@ -93,7 +93,7 @@ class MenuBar(NSObject):
         )
         status = self.recorder.update(around)
         self._check_headphones(status)
-        self._keep_display_awake(status is Status.SAVING)
+        self._keep_display_awake(status in ACTIVE)
         self._announce_problem()
         self._show(status)
 
@@ -154,14 +154,17 @@ class MenuBar(NSObject):
             notify("헤드폰이 연결되어 있어요", "상대의 말이 녹음되지 않아요. 헤드폰 연결을 해제해 주세요.")
 
     @objc.python_method
-    def _keep_display_awake(self, saving):
-        """대화 도중에 화면이 저절로 꺼져서 녹음이 끊기지 않게 해요."""
+    def _keep_display_awake(self, active):
+        """화면이 저절로 꺼지면 녹음도 멈춰서, 녹음해야 하는 동안에는 켜 둬요.
+
+        마이크에 잠깐 문제가 생겨도 유지해요. 그때 화면이 꺼지면 다시 녹음하지 못해요.
+        """
         info = NSProcessInfo.processInfo()
-        if saving and self.display_activity is None:
+        if active and self.display_activity is None:
             self.display_activity = info.beginActivityWithOptions_reason_(
-                _KEEP_DISPLAY_AWAKE, "대화 저장"
+                _KEEP_DISPLAY_AWAKE, "근무 시간 녹음"
             )
-        elif not saving and self.display_activity is not None:
+        elif not active and self.display_activity is not None:
             info.endActivity_(self.display_activity)
             self.display_activity = None
 
