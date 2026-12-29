@@ -22,6 +22,9 @@ hours = ["07:00-22:00"]
 
 # 내 목소리로 볼 기준이에요. 남의 대화가 저장되면 올리고, 내 대화를 놓치면 내려요.
 threshold = 0.65
+
+# 이만큼(분) 말소리가 없으면 화면이 저절로 꺼질 수 있게 해요. 화면이 꺼지면 녹음도 멈춰요.
+quiet_minutes = 15
 """
 
 
@@ -30,6 +33,7 @@ class Config:
     days: frozenset[int]
     hours: tuple[tuple[time, time], ...]
     threshold: float
+    quiet_minutes: float
 
     def is_work_time(self, now: datetime) -> bool:
         return now.weekday() in self.days and any(
@@ -58,10 +62,14 @@ def load_config(path: Path) -> Config:
         raise NightscribeError('hours는 ["09:00-18:00"]처럼 적어요.')
     if type(threshold) not in (int, float) or not 0 < threshold < 1:
         raise NightscribeError("threshold는 0과 1 사이의 숫자로 적어요.")
+    quiet_minutes = values["quiet_minutes"]
+    if type(quiet_minutes) not in (int, float) or not 1 <= quiet_minutes <= 24 * 60:
+        raise NightscribeError("quiet_minutes는 1 이상의 분으로 적어요.")
     return Config(
         days=frozenset(WEEKDAYS.index(day) for day in days),
         hours=tuple(_parse_range(item) for item in hours),
         threshold=float(threshold),
+        quiet_minutes=float(quiet_minutes),
     )
 
 
