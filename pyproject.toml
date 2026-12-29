@@ -21,6 +21,7 @@ dependencies = [
 [project.scripts]
 nightscribe = "nightscribe.cli:main"
 nightscribe-recorder = "nightscribe.recorder.cli:main"
+nightscribe-nightly = "nightscribe.nightly.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
