@@ -47,9 +47,11 @@ def render_journal(
         f"## 할 일\n\n{_bullets(todos, '- [ ] ')}",
         f"## 해보고 싶은 것\n\n{_bullets(ideas, '- ')}",
         f"## 확인할 것\n\n{_bullets(questions, '- ')}",
-        "## 녹음별 기록",
-        *(_render_entry(entry, len(entries) > 1, transcripts) for entry in entries),
     ]
+    # 전사문을 빼면 녹음 하나짜리 기록에는 하루 요약에 없는 내용이 없어요.
+    if transcripts or len(entries) > 1 or entries[0].error:
+        sections.append("## 녹음별 기록")
+        sections += [_render_entry(entry, len(entries) > 1, transcripts) for entry in entries]
     return "\n\n".join(sections) + "\n"
 
 

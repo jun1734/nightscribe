@@ -197,6 +197,22 @@ def test_item_source_comes_from_the_transcript(ollama):
     assert notes.todos == [Item("문서 고치기", "00:00:05", "제가 문서를 고칠게요."), Item("없는 시각")]
 
 
+def test_unrelated_source_line_is_replaced(ollama):
+    # 작은 모델이 시각을 서로 바꿔 적은 실제 사례예요.
+    lines = [
+        "[00:00:08] 자동 요약 도구를 한번 써보면 좋겠어요.",
+        "[00:00:10] 서버 예산이 얼마나 남았는지는 재무팀에 확인해야 해요.",
+    ]
+    answer = {
+        **NOTES,
+        "todos": [todo("재무팀에 서버 예산 확인 요청", "00:00:08")],
+        "ideas": [todo("자동 요약 도구 사용 검토", "00:00:10")],
+    }
+    ollama.replies = [reply(answer)]
+    notes = summarize.summarize(lines, "m", ollama.url)
+    assert [notes.todos[0].time, notes.ideas[0].time] == ["00:00:10", "00:00:08"]
+
+
 @pytest.mark.parametrize(
     "bad", [reply(NOTES, reason="length"), (200, "JSON 아님", "stop"), reply({"summary": "만"}), reply([])]
 )

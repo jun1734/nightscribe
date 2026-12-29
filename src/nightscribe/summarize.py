@@ -203,11 +203,35 @@ def _items(content: dict, key: str, lines: dict[str, str]) -> list[Item]:
         raise NightscribeError(f"요약 모델의 답에 {key} 항목이 없어요.")
     items = []
     for item in value:
-        time = str(item.get("time", "")).strip("[] ")
-        quote = lines.get(time, "")
         if text := " ".join(item["text"].split()):
-            items.append(Item(text, time if quote else "", quote))
+            time = _source_time(text, str(item.get("time", "")).strip("[] "), lines)
+            items.append(Item(text, time, lines.get(time, "")))
     return items
+
+
+def _source_time(text: str, time: str, lines: dict[str, str]) -> str:
+    """모델이 고른 줄이 항목과 전혀 겹치지 않으면, 가장 많이 겹치는 줄을 대신 골라요."""
+    if time in lines and overlap(text, lines[time]):
+        return time
+    best = max(lines, key=lambda other: overlap(text, lines[other]), default="")
+    if best and overlap(text, lines[best]) >= 0.2:
+        return best
+    return time if time in lines else ""
+
+
+def overlap(one: str, other: str) -> float:
+    """두 글에 함께 나오는 두 글자 묶음의 비율이에요. 0이면 겹치지 않고 1이면 같아요."""
+    pairs, others = _pairs(one), _pairs(other)
+    return 2 * len(pairs & others) / ((len(pairs) + len(others)) or 1)
+
+
+def squash(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text).casefold()
+
+
+def _pairs(text: str) -> set[str]:
+    squashed = squash(text)
+    return {squashed[index : index + 2] for index in range(len(squashed) - 1)}
 
 
 def _text(content: dict, key: str) -> str:

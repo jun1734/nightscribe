@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import NightscribeError
+from ..summarize import overlap, squash
 
 SECTIONS = {"todos": "할 일", "ideas": "해보고 싶은 것", "questions": "확인할 것"}
 CANDIDATES = "새 후보"
@@ -94,13 +95,11 @@ def _open_items(lines: list[str]) -> list[tuple[int, str]]:
 
 
 def _find(text: str, items: list[tuple[int, str]], find_same) -> int | None:
-    pairs = _pairs(text)
     similar = []
     for position, other in items:
-        if _squash(other) == _squash(text):
+        if squash(other) == squash(text):
             return position
-        others = _pairs(other)
-        score = 2 * len(pairs & others) / ((len(pairs) + len(others)) or 1)
+        score = overlap(text, other)
         if score >= 0.2:
             similar.append((score, position, other))
     similar = sorted(similar, reverse=True)[:MAX_COMPARED]
@@ -108,15 +107,6 @@ def _find(text: str, items: list[tuple[int, str]], find_same) -> int | None:
         return None
     same = find_same(text, [other for _, _, other in similar])
     return None if same is None else similar[same][1]
-
-
-def _squash(text: str) -> str:
-    return re.sub(r"[\W_]+", "", text).casefold()
-
-
-def _pairs(text: str) -> set[str]:
-    squashed = _squash(text)
-    return {squashed[index : index + 2] for index in range(len(squashed) - 1)}
 
 
 def _candidates_end(lines: list[str]) -> int:
