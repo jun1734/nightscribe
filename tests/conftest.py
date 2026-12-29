@@ -20,7 +20,9 @@ def ollama():
                 reply = {"message": {"content": content}, "done_reason": reason}
             payload = json.dumps(reply).encode()
             self.send_response(status)
-            self.send_header("Content-Length", str(len(payload)))
+            # reason이 "cut"이면 답을 보내다가 연결을 끊어요.
+            cut = self.path != "/api/show" and reason == "cut"
+            self.send_header("Content-Length", str(len(payload) + 100 * cut))
             self.end_headers()
             self.wfile.write(payload)
 

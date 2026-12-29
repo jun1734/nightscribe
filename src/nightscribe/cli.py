@@ -108,6 +108,8 @@ def _write_day(
     for entry in spoken:
         try:
             entry.notes = summarize.summarize(transcript_lines(entry.segments), args.llm_model)
+            if entry.notes.missing:
+                raise NightscribeError(entry.notes.missing)
         except NightscribeError as error:
             # 오래 걸린 전사 결과를 잃지 않도록 전사문은 일지에 남겨요.
             _warn(f"{entry.name}: {error}")

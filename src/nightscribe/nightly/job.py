@@ -1,6 +1,7 @@
 """밤 작업. 녹음마다 중간 결과를 남겨서, 도중에 꺼져도 다음 밤에 이어서 해요."""
 
 import json
+import traceback
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,7 @@ from .wishlist import SECTIONS, Found, add_to_wishlist, source_line, write_file
 WISHLIST = "위시리스트.md"
 # 계속 실패하는 녹음 하나 때문에 밤마다 몇 시간씩 쓰지 않아요.
 MAX_ATTEMPTS = 3
+INTERRUPTED = "처리하다가 갑자기 멈췄어요."
 
 
 @dataclass
@@ -25,6 +27,8 @@ class Record:
     path: Path
     segments: list[Segment] | None = None
     notes: Notes | None = None
+    parts: list[Notes | None] = field(default_factory=list)  # 긴 녹음의 구간별 결과
+    listed: list[int] = field(default_factory=list)  # 위시리스트에 이미 넣은 구간
     error: str | None = None
     attempts: int = 0
     published: str | None = None
@@ -32,7 +36,8 @@ class Record:
     @property
     def state(self) -> str | None:
         if self.error:
-            return "error"
+            # 다시 해서 살린 구간이 늘면 메모도 새로 써요.
+            return f"error {sum(part is not None for part in self.parts)}"
         return "done" if self.segments == [] or self.notes else None
 
     @property
@@ -45,10 +50,8 @@ class Record:
             values = json.loads(path.read_text(encoding="utf-8"))
             if values["segments"] is not None:
                 values["segments"] = [Segment(**segment) for segment in values["segments"]]
-            if notes := values["notes"]:
-                for kind in SECTIONS:
-                    notes[kind] = [Item(**item) for item in notes[kind]]
-                values["notes"] = Notes(**notes)
+            values["notes"] = _load_notes(values["notes"])
+            values["parts"] = [_load_notes(part) for part in values["parts"]]
             return cls(path, **values)
         except FileNotFoundError:
             return cls(path)
@@ -96,6 +99,9 @@ class Job:
                 self._publish(day, [(entry, record) for _, entry, record in recordings])
             except NightscribeError as error:
                 self._warn(f"{day}: {error}")
+            except Exception as error:
+                traceback.print_exc()
+                self._warn(f"{day}: 예상하지 못한 오류예요: {error!r}")
         return not self.warnings
 
     def _collect(self) -> dict[date, list[tuple[Path, Entry, Record]]]:
@@ -118,17 +124,27 @@ class Job:
         return days
 
     def _process(self, model, path: Path, record: Record) -> None:
+        # 시작하기 전에 남겨야, 프로그램이 통째로 꺼져도 시도한 횟수가 세어져요.
         record.attempts += 1
-        record.error = None
+        record.error = INTERRUPTED
+        record.save()
         try:
             if record.segments is None:
                 record.segments = transcribe.transcribe(model, path, self.language)
                 record.save()  # 가장 오래 걸리는 단계라서 바로 남겨요.
             if record.segments:
-                record.notes = summarize.summarize(transcript_lines(record.segments), self.llm_model)
+                record.notes = summarize.summarize(
+                    transcript_lines(record.segments), self.llm_model, parts=record.parts
+                )
+            record.error = record.notes.missing or None if record.notes else None
         except NightscribeError as error:
-            self._warn(f"{path.name}: {error}")
             record.error = str(error)
+        except Exception as error:
+            # 예상하지 못한 오류여도 나머지 녹음은 계속 처리해요.
+            traceback.print_exc()
+            record.error = f"예상하지 못한 오류예요: {error!r}"
+        if record.error:
+            self._warn(f"{path.name}: {record.error}")
         record.save()
 
     def _publish(self, day: date, recordings: list[tuple[Entry, Record]]) -> None:
@@ -149,9 +165,10 @@ class Job:
         found = [
             Found(kind, item.text, source_line(_when(entry, item), item.quote))
             for entry, record in recordings
-            if record.notes and record.published != "done"
+            for index, part in enumerate(record.parts)
+            if part and index not in record.listed
             for kind in SECTIONS
-            for item in getattr(record.notes, kind)
+            for item in getattr(part, kind)
         ]
         if found:
             add_to_wishlist(
@@ -160,6 +177,7 @@ class Job:
                 lambda text, others: summarize.find_same(text, others, self.llm_model),
             )
         for _, record in recordings:
+            record.listed = [index for index, part in enumerate(record.parts) if part]
             record.published = record.state
             record.save()
         print(f"{day}: 정리를 마쳤어요.", flush=True)
@@ -191,6 +209,12 @@ class Job:
     def _warn(self, message: str) -> None:
         print(f"오류: {message}", flush=True)
         self.warnings.append(message)
+
+
+def _load_notes(values: dict | None) -> Notes | None:
+    if values is None:
+        return None
+    return Notes(**values | {kind: [Item(**item) for item in values[kind]] for kind in SECTIONS})
 
 
 def _when(entry: Entry, item: Item) -> str:

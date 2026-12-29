@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import os
 import sys
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +32,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"오류: {error}", file=sys.stderr, flush=True)
         if args.action is run and IS_MAC:
             mac.notify(f"밤 작업을 하지 못했어요. {error}")
+        return 1
+    except Exception:
+        # 예상하지 못한 오류로 꺼져도 아침에 알 수 있게 해요.
+        traceback.print_exc()
+        if args.action is run and IS_MAC:
+            mac.notify(f"밤 작업이 갑자기 멈췄어요. 기록: {HOME / 'nightly.log'}")
         return 1
 
 

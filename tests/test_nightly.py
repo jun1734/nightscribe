@@ -60,7 +60,7 @@ def night(ollama, tmp_path, monkeypatch):
     def fake_transcribe(model, path, language):
         night.transcribed.append(path.name)
         result = night.speech.get(path.name, SPEECH)
-        if isinstance(result, Exception):
+        if isinstance(result, BaseException):
             raise result
         return result
 
@@ -132,6 +132,62 @@ def test_hopeless_recording_is_given_up(night):
         assert not night.run()
     assert night.run()
     assert len(night.transcribed) == 3
+
+
+@pytest.mark.parametrize("failure", [(200, "", "cut"), RuntimeError("이상해요")])
+def test_one_recording_never_blocks_the_others(night, failure):
+    night.record("a.wav", "2026-01-05T14:00")
+    night.record("b.wav", "2026-01-06T14:00")
+    replies = [failure] if isinstance(failure, tuple) else []
+    if not replies:
+        night.speech = {"a.wav": failure}
+    assert not night.run(*replies, notes("회의실 예약하기"))
+    assert "회의실 예약하기" in night.read("2026-01-06.md")
+    assert "문제가 있었어요" in night.read("2026-01-05.md")
+    for _ in range(2):
+        assert not night.run(*replies)
+    assert night.run()
+
+
+def test_crash_while_processing_counts_as_a_try(night):
+    night.record("a.wav", "2026-01-05T14:00")
+    night.speech = {"a.wav": KeyboardInterrupt()}
+    for _ in range(3):
+        with pytest.raises(KeyboardInterrupt):
+            night.run()
+    night.run()
+    assert len(night.transcribed) == 3
+    assert "갑자기 멈췄어요" in night.read("2026-01-05.md")
+
+
+def test_retried_part_only_adds_its_own_items(night):
+    night.record("a.wav", "2026-01-05T14:00")
+    night.speech = {"a.wav": [Segment(0, "말" * 3000), Segment(9, "글" * 3000)]}
+    assert not night.run(notes("견적서 보내기"), BROKEN)
+    assert "견적서 보내기" in night.read("위시리스트.md")
+    assert "2구간 중 1구간" in night.read("2026-01-05.md")
+    (night.memo / "위시리스트.md").write_text("", encoding="utf-8")
+    assert night.run(notes("회의실 예약하기"), {"summary": "하루"})
+    assert "견적서 보내기" not in night.read("위시리스트.md")
+    assert "회의실 예약하기" in night.read("위시리스트.md")
+    assert "구간" not in night.read("2026-01-05.md")
+
+
+def test_unexpected_crash_is_reported(tmp_path, monkeypatch, capsys):
+    messages = []
+    monkeypatch.setattr(cli, "HOME", tmp_path / "home")
+    monkeypatch.setattr(cli, "IS_MAC", True)
+    for name in ("check_not_synced", "stay_awake", "start_ollama"):
+        monkeypatch.setattr(cli.mac, name, lambda *args: None)
+    monkeypatch.setattr(cli.mac, "notify", messages.append)
+
+    def broken(job):
+        raise RuntimeError("이상해요")
+
+    monkeypatch.setattr(Job, "run", broken)
+    assert cli.main(["run", "--memo-dir", str(tmp_path / "memo")]) == 1
+    assert "갑자기 멈췄어요" in messages[0]
+    assert "이상해요" in capsys.readouterr().err
 
 
 def test_edited_memo_is_not_overwritten(night):

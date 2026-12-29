@@ -213,8 +213,43 @@ def test_unrelated_source_line_is_replaced(ollama):
     assert [notes.todos[0].time, notes.ideas[0].time] == ["00:00:10", "00:00:08"]
 
 
+def test_failed_part_keeps_the_others(ollama):
+    good = [reply({**NOTES, "summary": name, "todos": [todo(name)]}) for name in ("앞", "뒤")]
+    parts = []
+    lines = ["말" * 3000, "글" * 3000]
+    ollama.replies = [good[0], reply({}, status=500)]
+    notes = summarize.summarize(lines, "m", ollama.url, parts=parts)
+    assert (notes.summary, notes.todos) == ("앞", [Item("앞")])
+    assert notes.missing.startswith("2구간 중 1구간을 요약하지 못했어요")
+    # 다시 할 때는 실패한 구간만 물어봐요.
+    ollama.replies = [good[1], reply({"summary": "앞뒤"})]
+    notes = summarize.summarize(lines, "m", ollama.url, parts=parts)
+    assert (notes.summary, notes.todos, notes.missing) == ("앞뒤", [Item("앞"), Item("뒤")], "")
+
+
+def test_too_long_answer_is_retried_in_halves(ollama):
+    ollama.replies = [
+        reply(NOTES, reason="length"),
+        reply({**NOTES, "summary": "앞"}),
+        reply({**NOTES, "summary": "뒤"}),
+        reply({"summary": "앞뒤"}),
+    ]
+    notes = summarize.summarize(["말" * 400, "글" * 400], "m", ollama.url)
+    assert (notes.summary, notes.missing) == ("앞뒤", "")
+    sent = [body["messages"][1]["content"] for _, body in ollama.requests]
+    assert sent[1:3] == ["말" * 400, "글" * 400]
+
+
+def test_partly_summarized_recording_is_marked_in_the_journal(run_cli, ollama, recording):
+    run_cli.speech = {"회의.wav": [Segment(0, "말" * 3000), Segment(9, "글" * 3000)]}
+    ollama.replies = [reply(NOTES), reply({}, status=500)]
+    assert run_cli() == 1
+    text = (run_cli.out / "2026-01-02.md").read_text(encoding="utf-8")
+    assert "- [ ] 문서 고치기" in text and "2구간 중 1구간" in text
+
+
 @pytest.mark.parametrize(
-    "bad", [reply(NOTES, reason="length"), (200, "JSON 아님", "stop"), reply({"summary": "만"}), reply([])]
+    "bad", [reply(NOTES, reason="length"), reply(NOTES, reason="cut"), (200, "JSON 아님", "stop"), reply({"summary": "만"}), reply([])]
 )
 def test_unusable_summary_is_an_error(ollama, bad):
     ollama.replies = [bad]
