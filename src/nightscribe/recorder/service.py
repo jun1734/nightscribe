@@ -34,6 +34,10 @@ class Status(Enum):
     PROBLEM = "녹음하지 못하고 있어요"
 
 
+# 근무 시간이라 녹음해야 하는 상태예요.
+ACTIVE = {Status.LISTENING, Status.SAVING, Status.PROBLEM}
+
+
 @dataclass(frozen=True)
 class Surroundings:
     """앱이 1초마다 확인하는 Mac의 상태예요."""
@@ -46,10 +50,18 @@ class Surroundings:
 class Session:
     """마이크를 한 번 열어서 닫을 때까지예요. 처리는 별도 스레드에서 해요."""
 
-    def __init__(self, analyzer, profile: VoiceProfile, threshold: Callable[[], float], folder: Path):
+    def __init__(
+        self,
+        analyzer,
+        profile: VoiceProfile,
+        threshold: Callable[[], float],
+        folder: Path,
+        on_speech: Callable[[], None],
+    ):
         self._analyzer = analyzer
         self._profile = profile
         self._threshold = threshold
+        self._on_speech = on_speech
         self._saver = ConversationSaver(folder, datetime.now().astimezone())
         self._queue: queue.SimpleQueue[np.ndarray | None] = queue.SimpleQueue()
         self._discard = False
@@ -102,6 +114,7 @@ class Session:
 
     def _add_speeches(self, speeches) -> None:
         for speech in speeches:
+            self._on_speech()
             mine = (
                 speech.voice is not None
                 and self._profile.similarity(speech.voice) >= self._threshold()
@@ -133,7 +146,15 @@ class Recorder:
         self._device: object = None
         self._retry_at = 0.0
         self._updated_at: datetime | None = None
+        self._speech_at = time.monotonic()
         recover_unfinished(self.recordings)
+
+    @property
+    def needs_display(self) -> bool:
+        """화면이 꺼지면 녹음도 멈춰서, 말소리가 이어지는 동안에는 화면을 켜 둬야 해요."""
+        if self.status not in ACTIVE:
+            return False
+        return time.monotonic() - self._speech_at < self.config.quiet_minutes * 60
 
     def update(self, around: Surroundings) -> Status:
         self._reload_config()
@@ -146,6 +167,7 @@ class Recorder:
             self._stop()
             self.problem = None
             self._retry_at = 0.0
+            self._heard_speech()  # 다시 듣기 시작할 때부터 새로 세요.
             self.status = blocked
             return blocked
 
@@ -180,6 +202,9 @@ class Recorder:
     def close(self) -> None:
         self._stop()
 
+    def _heard_speech(self) -> None:
+        self._speech_at = time.monotonic()
+
     def _blocked(self, around: Surroundings) -> Status | None:
         if self.state.paused_on == f"{around.now:%Y-%m-%d}":
             return Status.PAUSED
@@ -193,7 +218,11 @@ class Recorder:
         self._device = device
         try:
             self._session = Session(
-                self._make_analyzer(), self._profile, lambda: self.config.threshold, self.recordings
+                self._make_analyzer(),
+                self._profile,
+                lambda: self.config.threshold,
+                self.recordings,
+                self._heard_speech,
             )
             self._microphone = self._open_microphone(self._session.feed)
         except NightscribeError as error:

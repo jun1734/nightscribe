@@ -121,7 +121,9 @@ def at(text):
 
 def test_work_time(tmp_path):
     path = tmp_path / "config.toml"
-    assert load_config(path).is_work_time(at("2026-01-05T09:00"))  # 월요일
+    default = load_config(path)
+    assert default.is_work_time(at("2026-01-05T07:00"))  # 월요일
+    assert not default.is_work_time(at("2026-01-05T22:00"))
     path.write_text('hours = ["09:00-12:00", "13:00-18:00"]', encoding="utf-8")
     config = load_config(path)
     assert not config.is_work_time(at("2026-01-05T08:59"))
@@ -134,7 +136,7 @@ def test_work_time(tmp_path):
 @pytest.mark.parametrize(
     "text",
     ['hours = ["18:00-09:00"]', 'hours = ["9시"]', 'hours = "09:00-18:00"', 'days = ["mon"]',
-     "threshold = 60", "treshold = 0.5", "hours = ["],
+     "threshold = 60", "quiet_minutes = 0", "treshold = 0.5", "hours = ["],
 )  # fmt: skip
 def test_bad_config_is_explained(tmp_path, text):
     path = tmp_path / "config.toml"
@@ -147,7 +149,7 @@ def test_bad_config_is_explained(tmp_path, text):
 
 
 class FakeAnalyzer:
-    """소리의 첫 값이 1이면 내 목소리, 2면 남의 목소리로 봐요."""
+    """소리의 첫 값이 1이면 내 목소리, 2면 남의 목소리, 5면 말소리가 아닌 소리로 봐요."""
 
     def __init__(self):
         self.position = 0
@@ -156,6 +158,8 @@ class FakeAnalyzer:
         start, self.position = self.position, self.position + len(samples)
         if samples[0] == 9:
             raise RuntimeError("판별 실패")
+        if samples[0] == 5:
+            return []
         voice = {1: ME, 2: OTHER}.get(int(samples[0]))
         return [Speech(start, self.position, voice)]
 
@@ -230,7 +234,7 @@ def test_microphone_closes_when_it_should_not_listen(desk, change):
     if change == "lock":
         desk.locked, expected = True, Status.LOCKED
     elif change == "evening":
-        desk.now, expected = at("2026-01-05T18:00"), Status.OFF_HOURS
+        desk.now, expected = at("2026-01-05T22:00"), Status.OFF_HOURS
     else:
         desk.recorder.pause(desk.now)
         expected = Status.PAUSED
@@ -303,7 +307,7 @@ def test_config_change_applies_without_restart(desk):
     edit("hours = [", 1)
     assert desk.update() is Status.LISTENING
     assert desk.recorder.config_error
-    edit(DEFAULT_CONFIG.replace("09:00-18:00", "13:00-18:00"), 2)
+    edit(DEFAULT_CONFIG.replace("07:00-22:00", "13:00-22:00"), 2)
     assert desk.update() is Status.OFF_HOURS
     assert desk.recorder.config_error is None
 
@@ -323,6 +327,34 @@ def test_new_enrollment_applies_without_restart(desk):
     desk.update_until(Status.SAVING)
     path.write_text("{", encoding="utf-8")
     assert desk.update() is Status.SAVING
+
+
+def test_display_stays_on_until_speech_stops(desk, monkeypatch):
+    clock = [time.monotonic()]
+    monkeypatch.setattr(service_module.time, "monotonic", lambda: clock[0])
+
+    def later(minutes, heard):
+        clock[0] += minutes * 60
+        desk.microphone.hear(heard)
+        # 뒤에서 처리하는 스레드가 따라올 때까지 기다려요.
+        time.sleep(0.1)
+        desk.update()
+        return desk.recorder.needs_display
+
+    desk.update()
+    assert desk.recorder.needs_display
+    assert later(14, heard=2)  # 남의 말소리도 말소리예요
+    assert later(14, heard=5)  # 말소리가 아닌 소리
+    assert not later(2, heard=5)
+    assert later(1, heard=1)
+
+    desk.locked = True
+    clock[0] += 3600
+    desk.update()
+    assert not desk.recorder.needs_display
+    desk.locked = False
+    desk.update()
+    assert desk.recorder.needs_display
 
 
 def test_recorder_needs_an_enrolled_voice(tmp_path):

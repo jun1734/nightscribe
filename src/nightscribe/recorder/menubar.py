@@ -25,7 +25,7 @@ from Foundation import (
 )
 
 from . import mac
-from .service import Recorder, Status, Surroundings, open_microphone
+from .service import ACTIVE, Recorder, Status, Surroundings, open_microphone
 
 TITLES = {
     Status.LISTENING: "🎙 듣는 중",
@@ -35,7 +35,6 @@ TITLES = {
     Status.LOCKED: "🔒 멈춤",
     Status.PROBLEM: "⚠️ 녹음 안 됨",
 }
-ACTIVE = {Status.LISTENING, Status.SAVING, Status.PROBLEM}
 
 _KEEP_APP_AWAKE = 0x00FFFFFF & ~(1 << 20)  # NSActivityUserInitiatedAllowingIdleSystemSleep
 _KEEP_DISPLAY_AWAKE = 1 << 40  # NSActivityIdleDisplaySleepDisabled
@@ -93,7 +92,7 @@ class MenuBar(NSObject):
         )
         status = self.recorder.update(around)
         self._check_headphones(status)
-        self._keep_display_awake(status is Status.SAVING)
+        self._keep_display_awake(self.recorder.needs_display)
         self._announce_problem()
         self._show(status)
 
@@ -154,14 +153,13 @@ class MenuBar(NSObject):
             notify("헤드폰이 연결되어 있어요", "상대의 말이 녹음되지 않아요. 헤드폰 연결을 해제해 주세요.")
 
     @objc.python_method
-    def _keep_display_awake(self, saving):
-        """대화 도중에 화면이 저절로 꺼져서 녹음이 끊기지 않게 해요."""
+    def _keep_display_awake(self, needed):
         info = NSProcessInfo.processInfo()
-        if saving and self.display_activity is None:
+        if needed and self.display_activity is None:
             self.display_activity = info.beginActivityWithOptions_reason_(
-                _KEEP_DISPLAY_AWAKE, "대화 저장"
+                _KEEP_DISPLAY_AWAKE, "근무 시간 녹음"
             )
-        elif not saving and self.display_activity is not None:
+        elif not needed and self.display_activity is not None:
             info.endActivity_(self.display_activity)
             self.display_activity = None
 
