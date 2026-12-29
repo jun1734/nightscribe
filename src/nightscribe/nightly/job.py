@@ -1,0 +1,201 @@
+"""밤 작업. 녹음마다 중간 결과를 남겨서, 도중에 꺼져도 다음 밤에 이어서 해요."""
+
+import json
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from .. import summarize, transcribe
+from ..cli import find_recordings
+from ..errors import NightscribeError
+from ..journal import Entry, render_journal, transcript_lines
+from ..summarize import Item, Notes
+from ..transcribe import Segment
+from .wishlist import SECTIONS, Found, add_to_wishlist, source_line, write_file
+
+WISHLIST = "위시리스트.md"
+# 계속 실패하는 녹음 하나 때문에 밤마다 몇 시간씩 쓰지 않아요.
+MAX_ATTEMPTS = 3
+
+
+@dataclass
+class Record:
+    """녹음 하나의 중간 결과. published는 메모에 어떤 상태로 실렸는지예요."""
+
+    path: Path
+    segments: list[Segment] | None = None
+    notes: Notes | None = None
+    error: str | None = None
+    attempts: int = 0
+    published: str | None = None
+
+    @property
+    def state(self) -> str | None:
+        if self.error:
+            return "error"
+        return "done" if self.segments == [] or self.notes else None
+
+    @property
+    def pending(self) -> bool:
+        return self.state != "done" and self.attempts < MAX_ATTEMPTS
+
+    @classmethod
+    def load(cls, path: Path) -> "Record":
+        try:
+            values = json.loads(path.read_text(encoding="utf-8"))
+            if values["segments"] is not None:
+                values["segments"] = [Segment(**segment) for segment in values["segments"]]
+            if notes := values["notes"]:
+                for kind in SECTIONS:
+                    notes[kind] = [Item(**item) for item in notes[kind]]
+                values["notes"] = Notes(**notes)
+            return cls(path, **values)
+        except FileNotFoundError:
+            return cls(path)
+        except (OSError, ValueError, KeyError, TypeError):
+            # 중간 결과가 깨졌으면 녹음에서 다시 만들어요.
+            return cls(path)
+
+    def save(self) -> None:
+        values = asdict(self)
+        del values["path"]
+        write_file(self.path, json.dumps(values, ensure_ascii=False))
+
+
+@dataclass
+class Job:
+    home: Path
+    memo_dir: Path
+    stt_model: str
+    llm_model: str
+    language: str = "ko"
+    warnings: list[str] = field(default_factory=list)
+
+    def run(self) -> bool:
+        """새 녹음을 모두 처리해요. 문제가 없었으면 True를 돌려줘요."""
+        days = self._collect()
+        if not any(
+            record.pending or record.state != record.published
+            for recordings in days.values()
+            for _, _, record in recordings
+        ):
+            print("새 녹음이 없어요.", flush=True)
+            return not self.warnings
+
+        summarize.check_model(self.llm_model)
+        model = None
+        for day, recordings in sorted(days.items()):
+            for path, entry, record in recordings:
+                if not record.pending:
+                    continue
+                if model is None and record.segments is None:
+                    model = transcribe.load_model(self.stt_model)
+                print(f"{day}: {path.name} 처리 중…", flush=True)
+                self._process(model, path, record)
+            try:
+                self._publish(day, [(entry, record) for _, entry, record in recordings])
+            except NightscribeError as error:
+                self._warn(f"{day}: {error}")
+        return not self.warnings
+
+    def _collect(self) -> dict[date, list[tuple[Path, Entry, Record]]]:
+        folder = self.home / "recordings"
+        days: dict[date, list[tuple[Path, Entry, Record]]] = {}
+        try:
+            paths = find_recordings([folder])
+        except NightscribeError:
+            return days  # 아직 녹음이 하나도 없어요.
+        for path in paths:
+            try:
+                info = transcribe.read_recording_info(path)
+            except NightscribeError as error:
+                self._warn(str(error))
+                continue
+            record = Record.load(self.home / "work" / f"{path.name}.json")
+            days.setdefault(info.recorded_at.date(), []).append((path, Entry(path.name, info), record))
+        for recordings in days.values():
+            recordings.sort(key=lambda item: item[1].info.recorded_at)
+        return days
+
+    def _process(self, model, path: Path, record: Record) -> None:
+        record.attempts += 1
+        record.error = None
+        try:
+            if record.segments is None:
+                record.segments = transcribe.transcribe(model, path, self.language)
+                record.save()  # 가장 오래 걸리는 단계라서 바로 남겨요.
+            if record.segments:
+                record.notes = summarize.summarize(transcript_lines(record.segments), self.llm_model)
+        except NightscribeError as error:
+            self._warn(f"{path.name}: {error}")
+            record.error = str(error)
+        record.save()
+
+    def _publish(self, day: date, recordings: list[tuple[Entry, Record]]) -> None:
+        if all(record.state == record.published for _, record in recordings):
+            return
+        for entry, record in recordings:
+            entry.segments = record.segments or []
+            entry.notes = record.notes
+            entry.error = record.error
+        entries = [entry for entry, _ in recordings]
+
+        # 말소리가 없던 날에는 메모를 만들지 않아요.
+        if any(entry.segments or entry.error for entry in entries):
+            summary = self._summary([entry.notes.summary for entry in entries if entry.notes])
+            write_file(self.home / "journals" / f"{day}.md", render_journal(day, entries, summary))
+            self._write_memo(day, render_journal(day, entries, summary, transcripts=False))
+
+        found = [
+            Found(kind, item.text, source_line(_when(entry, item), item.quote))
+            for entry, record in recordings
+            if record.notes and record.published != "done"
+            for kind in SECTIONS
+            for item in getattr(record.notes, kind)
+        ]
+        if found:
+            add_to_wishlist(
+                self.memo_dir / WISHLIST,
+                found,
+                lambda text, others: summarize.find_same(text, others, self.llm_model),
+            )
+        for _, record in recordings:
+            record.published = record.state
+            record.save()
+        print(f"{day}: 정리를 마쳤어요.", flush=True)
+
+    def _summary(self, summaries: list[str]) -> str | None:
+        if not summaries:
+            return None
+        try:
+            return summarize.merge_summaries(summaries, self.llm_model)
+        except NightscribeError as error:
+            self._warn(f"하루 요약을 합치지 못해서 이어 붙였어요: {error}")
+            return "\n\n".join(summaries)
+
+    def _write_memo(self, day: date, text: str) -> None:
+        """사람이 고친 메모는 덮어쓰지 않고, 옆에 새로 만들어요."""
+        path = self.memo_dir / f"{day}.md"
+        written = self.home / "work" / f"{day}.memo.md"
+        try:
+            if path.exists() and (
+                not written.exists() or path.read_text(encoding="utf-8") != written.read_text(encoding="utf-8")
+            ):
+                write_file(self.memo_dir / f"{day} 새 버전.md", text)
+                return
+        except (OSError, ValueError) as error:
+            raise NightscribeError(f"메모를 읽을 수 없어요: {path} ({error})") from error
+        write_file(path, text)
+        write_file(written, text)
+
+    def _warn(self, message: str) -> None:
+        print(f"오류: {message}", flush=True)
+        self.warnings.append(message)
+
+
+def _when(entry: Entry, item: Item) -> str:
+    moment: datetime = entry.info.recorded_at
+    if item.time:
+        hours, minutes, seconds = map(int, item.time.split(":"))
+        moment += timedelta(hours=hours, minutes=minutes, seconds=seconds)
+    return f"{moment:%Y-%m-%d %H:%M}"

@@ -1,55 +1,32 @@
 import json
 import os
-import threading
 import wave
 from datetime import date, datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 from nightscribe import cli, summarize, transcribe
 from nightscribe.errors import NightscribeError
 from nightscribe.journal import Entry, render_journal
-from nightscribe.summarize import Notes, split_chunks
+from nightscribe.summarize import Item, Notes, split_chunks
 from nightscribe.transcribe import RecordingInfo, Segment
 
 SEGMENTS = [Segment(0.0, "배포는 금요일에 하기로 했어요."), Segment(3725.4, "제가 문서를 고칠게요.")]
-NOTES = {"summary": "배포 일정을 정했어요.", "decisions": ["금요일 배포"], "todos": ["문서 고치기"]}
-
-
-@pytest.fixture
-def ollama():
-    """실제 HTTP로 통신하는 가짜 Ollama. replies에 넣은 순서대로 답해요."""
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            self.server.requests.append((self.path, body))
-            if self.path == "/api/show":
-                status, reply = self.server.show
-            else:
-                status, content, reason = self.server.replies.pop(0)
-                reply = {"message": {"content": content}, "done_reason": reason}
-            payload = json.dumps(reply).encode()
-            self.send_response(status)
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def log_message(self, *args):
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    server.requests, server.replies, server.show = [], [], (200, {})
-    server.url = f"http://127.0.0.1:{server.server_port}"
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield server
-    server.shutdown()
-    server.server_close()
+NOTES = {
+    "summary": "배포 일정을 정했어요.",
+    "decisions": ["금요일 배포"],
+    "todos": [{"text": "문서 고치기", "time": "01:02:05"}],
+    "ideas": [],
+    "questions": [],
+}
 
 
 def reply(content, reason="stop", status=200):
     return status, json.dumps(content, ensure_ascii=False), reason
+
+
+def todo(text, time=""):
+    return {"text": text, "time": time}
 
 
 def make_wav(path, recorded_at="2026-01-02T09:30", seconds=2):
@@ -116,8 +93,8 @@ def test_recordings_are_grouped_into_one_journal_per_day(run_cli, ollama, folder
     make_wav(folder / "다.wav", "2026-01-03T10:00")
     (folder / "메모.txt").write_text("녹음이 아니에요")
     ollama.replies = [
-        reply({"summary": "오전", "decisions": ["금요일 배포"], "todos": ["문서"]}),
-        reply({"summary": "오후", "decisions": ["금요일 배포"], "todos": ["시험"]}),
+        reply({"summary": "오전", "decisions": ["금요일 배포"], "todos": [todo("문서")], "ideas": [], "questions": []}),
+        reply({"summary": "오후", "decisions": ["금요일 배포"], "todos": [todo("시험")], "ideas": [todo("새 도구")], "questions": [todo("예산")]}),
         reply({"summary": "하루 전체"}),
         reply({**NOTES, "summary": "다음 날"}),
     ]
@@ -128,6 +105,7 @@ def test_recordings_are_grouped_into_one_journal_per_day(run_cli, ollama, folder
     assert "- 녹음: 2개\n- 전체 길이: 00:00:04" in text
     assert "## 하루 요약\n\n하루 전체" in text
     assert "## 결정 사항\n\n- 금요일 배포\n\n## 할 일\n\n- [ ] 문서\n- [ ] 시험\n" in text
+    assert "## 해보고 싶은 것\n\n- 새 도구\n\n## 확인할 것\n\n- 예산\n" in text
     assert text.index("### 09:30 나.wav") < text.index("오전") < text.index("### 15:00 가.wav") < text.index("오후")
 
 
@@ -201,15 +179,22 @@ def test_missing_and_invalid_recordings(tmp_path, capsys):
 
 def test_long_transcript_is_summarized_in_parts(ollama):
     ollama.replies = [
-        reply({"summary": "앞", "decisions": ["가"], "todos": ["나"]}),
-        reply({"summary": "뒤", "decisions": ["가"], "todos": ["다"]}),
+        reply({"summary": "앞", "decisions": ["가"], "todos": [todo("나")], "ideas": [], "questions": []}),
+        reply({"summary": "뒤", "decisions": ["가"], "todos": [todo("다")], "ideas": [], "questions": []}),
         reply({"summary": "앞뒤"}),
     ]
     notes = summarize.summarize(["말" * 3000, "글" * 3000], "m", ollama.url)
-    assert notes == Notes("앞뒤", ["가"], ["나", "다"])
+    assert notes == Notes("앞뒤", ["가"], [Item("나"), Item("다")])
     sent = [body["messages"][1]["content"] for _, body in ollama.requests]
     assert sent == ["말" * 3000, "글" * 3000, "앞\n뒤"]
     assert all(body["truncate"] is False for _, body in ollama.requests)
+
+
+def test_item_source_comes_from_the_transcript(ollama):
+    items = [todo("문서 고치기", "[00:00:05]"), todo("없는 시각", "00:09:00")]
+    ollama.replies = [reply({**NOTES, "todos": items})]
+    notes = summarize.summarize(["[00:00:00] 안녕하세요.", "[00:00:05] 제가 문서를 고칠게요."], "m", ollama.url)
+    assert notes.todos == [Item("문서 고치기", "00:00:05", "제가 문서를 고칠게요."), Item("없는 시각")]
 
 
 @pytest.mark.parametrize(
