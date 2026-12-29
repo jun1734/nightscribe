@@ -98,6 +98,8 @@ uv run nightscribe-nightly run         # 기다리지 않고 지금 한 번 돌�
 
 전사문이 든 일지는 `~/Nightscribe/journals`에, 녹음별 중간 결과는 `~/Nightscribe/work`에 있어요. 도중에 꺼지면 다음 밤에 이어서 하고, 실패한 녹음은 모두 세 번까지 해 봐요. 긴 녹음에서 일부 구간만 실패하면 나머지 요약은 메모에 싣고, 다음 밤에 실패한 구간만 다시 해요. 문제가 있으면 알림이 뜨고 `~/Nightscribe/nightly.log`에 이유가 남아요.
 
+`~/Nightscribe/recordings`에서 녹음을 지우거나 다른 곳으로 옮기면, 다음 밤 작업이 그 녹음의 중간 결과와 일지의 전사문도 지워요. 바로 지우려면 `uv run nightscribe-nightly run`을 실행해요. 메모의 요약과 위시리스트의 원문 한 줄은 남으니, 필요하면 직접 지워요.
+
 ## 일지 만들기
 
 준비물은 [uv](https://docs.astral.sh/uv/)와 [Ollama](https://ollama.com/download)예요. Intel Mac과 Apple Silicon Mac 모두 macOS 14 이상을 기준으로 해요.
