@@ -190,6 +190,65 @@ def test_unexpected_crash_is_reported(tmp_path, monkeypatch, capsys):
     assert "이상해요" in capsys.readouterr().err
 
 
+def test_deleted_recording_takes_its_transcript_along(night, ollama):
+    night.record("a.wav", "2026-01-05T14:00")
+    night.record("b.wav", "2026-01-05T16:00")
+    night.speech = {"a.wav": [Segment(0, "남의 비밀")], "b.wav": [Segment(0, "내 회의")]}
+    assert night.run(notes(summary="비밀 요약"), notes(summary="회의 요약"), {"summary": "하루"})
+    memo, wishes = night.read("2026-01-05.md"), night.memo / "위시리스트.md"
+    journal = night.home / "journals" / "2026-01-05.md"
+    assert "남의 비밀" in journal.read_text(encoding="utf-8")
+
+    def files_with(text):
+        return [
+            path for path in night.home.rglob("*")
+            if path.suffix in {".md", ".json"} and text in path.read_text(encoding="utf-8")
+        ]
+
+    (night.home / "recordings" / "a.wav").unlink()
+    ollama.requests.clear()
+    assert night.run()
+    assert ollama.requests == []  # 모델이 실패해도 지울 수 있어야 해요.
+    assert files_with("남의 비밀") == []
+    text = journal.read_text(encoding="utf-8")
+    assert "내 회의" in text and "회의 요약" in text and "비밀" not in text
+
+    (night.home / "recordings" / "b.wav").unlink()
+    assert night.run()
+    assert not journal.exists() and files_with("내 회의") == []
+    # 사람이 고치는 메모는 건드리지 않아요.
+    assert night.read("2026-01-05.md") == memo and not wishes.exists()
+
+
+def test_transcripts_stay_when_a_recording_is_only_unreadable_or_the_folder_is_missing(night):
+    night.record("a.wav", "2026-01-05T14:00")
+    assert night.run(notes())
+    work = night.home / "work" / "a.wav.json"
+    recording = night.home / "recordings" / "a.wav"
+    recording.write_bytes(b"")
+    assert not night.run()
+    assert work.exists()
+    recording.unlink()
+    recording.parent.rmdir()
+    assert night.run()
+    assert work.exists()
+
+
+def test_failed_cleanup_is_tried_again(night):
+    night.record("a.wav", "2026-01-05T14:00")
+    assert night.run(notes())
+    journal = night.home / "journals" / "2026-01-05.md"
+    text = journal.read_text(encoding="utf-8")
+    journal.unlink()
+    journal.mkdir()  # 지울 수 없는 상황을 만들어요.
+    (night.home / "recordings" / "a.wav").unlink()
+    assert not night.run()
+    journal.rmdir()
+    journal.write_text(text, encoding="utf-8")
+    assert night.run()
+    assert not journal.exists() and not (night.home / "work" / "a.wav.json").exists()
+
+
 def test_edited_memo_is_not_overwritten(night):
     night.record("a.wav", "2026-01-05T14:00")
     assert night.run(notes("견적서 보내기"))

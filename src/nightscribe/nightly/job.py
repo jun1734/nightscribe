@@ -25,6 +25,7 @@ class Record:
     """녹음 하나의 중간 결과. published는 메모에 어떤 상태로 실렸는지예요."""
 
     path: Path
+    day: str | None = None  # 어느 날 일지에 실렸는지. 녹음을 지우면 그 일지에서도 빼요
     segments: list[Segment] | None = None
     notes: Notes | None = None
     parts: list[Notes | None] = field(default_factory=list)  # 긴 녹음의 구간별 결과
@@ -77,6 +78,7 @@ class Job:
     def run(self) -> bool:
         """새 녹음을 모두 처리해요. 문제가 없었으면 True를 돌려줘요."""
         days = self._collect()
+        self._forget_deleted(days)
         if not any(
             record.pending or record.state != record.published
             for recordings in days.values()
@@ -117,11 +119,41 @@ class Job:
             except NightscribeError as error:
                 self._warn(str(error))
                 continue
+            day = info.recorded_at.date()
             record = Record.load(self.home / "work" / f"{path.name}.json")
-            days.setdefault(info.recorded_at.date(), []).append((path, Entry(path.name, info), record))
+            record.day = f"{day}"
+            days.setdefault(day, []).append((path, Entry(path.name, info), record))
         for recordings in days.values():
             recordings.sort(key=lambda item: item[1].info.recorded_at)
         return days
+
+    def _forget_deleted(self, days: dict[date, list[tuple[Path, Entry, Record]]]) -> None:
+        """사람이 지운 녹음은 중간 결과와 일지의 전사문도 지워요. 메모와 위시리스트는 그대로 둬요."""
+        folder = self.home / "recordings"
+        if not folder.is_dir():
+            return  # 폴더가 통째로 안 보이면 지운 것인지 알 수 없어요.
+        for path in sorted((self.home / "work").glob("*.json")):
+            if (folder / path.stem).exists():
+                continue
+            try:
+                if day := Record.load(path).day:
+                    self._rewrite_journal(day, days.get(date.fromisoformat(day), []))
+                # 일지를 고치지 못했으면 다음 밤에 다시 하도록 중간 결과를 마지막에 지워요.
+                path.unlink()
+            except (NightscribeError, OSError, ValueError) as error:
+                self._warn(f"지운 녹음의 전사문을 지우지 못했어요: {path.stem} ({error})")
+            else:
+                print(f"녹음이 지워져서 전사문도 지웠어요: {path.stem}", flush=True)
+
+    def _rewrite_journal(self, day: str, recordings: list[tuple[Path, Entry, Record]]) -> None:
+        """남은 녹음만으로 일지를 다시 써요. 모델이 실패해도 지울 수 있게 요약은 이어 붙이기만 해요."""
+        journal = self.home / "journals" / f"{day}.md"
+        entries = [_fill(entry, record) for _, entry, record in recordings if record.published]
+        if any(entry.segments or entry.error for entry in entries):
+            summary = "\n\n".join(entry.notes.summary for entry in entries if entry.notes) or None
+            write_file(journal, render_journal(date.fromisoformat(day), entries, summary))
+        else:
+            journal.unlink(missing_ok=True)
 
     def _process(self, model, path: Path, record: Record) -> None:
         # 시작하기 전에 남겨야, 프로그램이 통째로 꺼져도 시도한 횟수가 세어져요.
@@ -150,11 +182,7 @@ class Job:
     def _publish(self, day: date, recordings: list[tuple[Entry, Record]]) -> None:
         if all(record.state == record.published for _, record in recordings):
             return
-        for entry, record in recordings:
-            entry.segments = record.segments or []
-            entry.notes = record.notes
-            entry.error = record.error
-        entries = [entry for entry, _ in recordings]
+        entries = [_fill(entry, record) for entry, record in recordings]
 
         # 말소리가 없던 날에는 메모를 만들지 않아요.
         if any(entry.segments or entry.error for entry in entries):
@@ -209,6 +237,11 @@ class Job:
     def _warn(self, message: str) -> None:
         print(f"오류: {message}", flush=True)
         self.warnings.append(message)
+
+
+def _fill(entry: Entry, record: Record) -> Entry:
+    entry.segments, entry.notes, entry.error = record.segments or [], record.notes, record.error
+    return entry
 
 
 def _load_notes(values: dict | None) -> Notes | None:
