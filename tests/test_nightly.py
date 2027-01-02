@@ -349,12 +349,10 @@ def test_find_same_ignores_numbers_out_of_range(ollama):
         assert summarize.find_same("가", ["나", "다"], "m", ollama.url) == expected
 
 
-def test_agent_runs_on_weekday_nights_only():
+def test_agent_runs_every_night():
     settings = agent_settings(Path("/앱"), Path("/집"))
-    times = settings["StartCalendarInterval"]
-    assert [(time["Weekday"], time["Hour"], time["Minute"]) for time in times] == [
-        (weekday, 22, 30) for weekday in range(1, 6)
-    ]
+    # 요일을 적지 않으면 launchd가 매일 실행해요.
+    assert settings["StartCalendarInterval"] == {"Hour": 22, "Minute": 30}
     assert "RunAtLoad" not in settings
     check = agent_settings(Path("/앱"), Path("/집"), Path("/결과"))
     assert check["RunAtLoad"] and "StartCalendarInterval" not in check

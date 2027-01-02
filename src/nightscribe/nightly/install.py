@@ -1,4 +1,4 @@
-"""평일 밤마다 저절로 돌도록 Mac 앱과 launchd 작업, 깨우기 예약을 만들어요."""
+"""매일 밤마다 저절로 돌도록 Mac 앱과 launchd 작업, 깨우기 예약을 만들어요."""
 
 import shutil
 import subprocess
@@ -11,7 +11,7 @@ from ..recorder.install import agent_path, build_app, start_agent, stop_agent
 
 LABEL = "com.github.jun1734.nightscribe.nightly"
 HOUR, MINUTE = 22, 30
-WAKE = ["wakeorpoweron", "MTWRF", f"{HOUR}:{MINUTE}:00"]
+WAKE = ["wakeorpoweron", "MTWRFSU", f"{HOUR}:{MINUTE}:00"]
 CHECK_SECONDS = 180
 
 
@@ -56,7 +56,7 @@ def schedule_wake() -> None:
         # 반복 예약은 하나뿐이라서, 다른 예약이 있으면 덮어쓰지 않아요.
         print(f"반복 깨우기 예약이 이미 있어서 그대로 뒀어요. 바꾸려면 직접 실행해요: {manual}")
         return
-    print("평일 밤에 Mac을 깨우도록 예약해요. 이 Mac의 암호를 물어요.", flush=True)
+    print("매일 밤에 Mac을 깨우도록 예약해요. 이 Mac의 암호를 물어요.", flush=True)
     if subprocess.run(["sudo", "pmset", "repeat", *WAKE]).returncode:
         print(f"깨우기를 예약하지 못했어요. Mac이 잠들어 있으면 다음에 깰 때 돌아요. 직접 하려면: {manual}")
 
@@ -76,9 +76,7 @@ def agent_settings(app: Path, home: Path, check: Path | None = None) -> dict:
         environment["NIGHTSCRIBE_CHECK"] = str(check)
         return settings | {"RunAtLoad": True}
     return settings | {
-        "StartCalendarInterval": [
-            {"Weekday": weekday, "Hour": HOUR, "Minute": MINUTE} for weekday in range(1, 6)
-        ]
+        "StartCalendarInterval": {"Hour": HOUR, "Minute": MINUTE}
     }
 
 

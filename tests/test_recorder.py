@@ -124,7 +124,8 @@ def test_work_time(tmp_path):
     default = load_config(path)
     assert default.is_work_time(at("2026-01-05T07:00"))  # 월요일
     assert not default.is_work_time(at("2026-01-05T22:00"))
-    path.write_text('hours = ["09:00-12:00", "13:00-18:00"]', encoding="utf-8")
+    assert default.is_work_time(at("2026-01-04T10:00"))  # 일요일
+    path.write_text('days = ["월"]\nhours = ["09:00-12:00", "13:00-18:00"]', encoding="utf-8")
     config = load_config(path)
     assert not config.is_work_time(at("2026-01-05T08:59"))
     assert not config.is_work_time(at("2026-01-05T12:30"))
