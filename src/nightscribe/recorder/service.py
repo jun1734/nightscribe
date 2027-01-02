@@ -21,6 +21,9 @@ from .voice import SpeechAnalyzer, VoiceProfile
 # 이만큼 소리가 끊기거나 완전한 무음이면 마이크에 문제가 있다고 봐요.
 STALLED_SECONDS = 10
 RETRY_SECONDS = 30
+# 저장을 시작한 뒤에는 기준을 이만큼 낮춰요. 같은 사람의 말도 점수가 오르내려서,
+# 시작할 때의 기준을 그대로 쓰면 대화가 이어지는 도중에 파일이 끝나요.
+CONTINUE_MARGIN = 0.1
 # 확인이 이만큼 밀렸으면 Mac이 잠들었던 거예요. 녹음 시각이 어긋나지 않게 새로 시작해요.
 SLEPT_SECONDS = 10
 
@@ -115,9 +118,9 @@ class Session:
     def _add_speeches(self, speeches) -> None:
         for speech in speeches:
             self._on_speech()
+            threshold = self._threshold() - (CONTINUE_MARGIN if self._saver.saving else 0)
             mine = (
-                speech.voice is not None
-                and self._profile.similarity(speech.voice) >= self._threshold()
+                speech.voice is not None and self._profile.similarity(speech.voice) >= threshold
             )
             self._saver.add_speech(speech.start, speech.end, mine)
 
