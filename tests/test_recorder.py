@@ -19,6 +19,7 @@ from nightscribe.recorder.voice import Speech, VoiceProfile, windows
 STARTED = datetime(2026, 1, 5, 9, 0).astimezone()
 ME = np.array([1.0, 0.0])
 OTHER = np.array([0.0, 1.0])
+QUITE_ME = np.array([0.6, 0.8])  # 닮은 정도 0.6. 시작하기에는 모자라고 이어 가기에는 충분해요
 
 
 class Talk:
@@ -150,7 +151,7 @@ def test_bad_config_is_explained(tmp_path, text):
 
 
 class FakeAnalyzer:
-    """소리의 첫 값이 1이면 내 목소리, 2면 남의 목소리, 5면 말소리가 아닌 소리로 봐요."""
+    """소리의 첫 값이 1이면 내 목소리, 2면 남의 목소리, 3이면 애매한 목소리, 5면 말소리가 아닌 소리로 봐요."""
 
     def __init__(self):
         self.position = 0
@@ -161,7 +162,7 @@ class FakeAnalyzer:
             raise RuntimeError("판별 실패")
         if samples[0] == 5:
             return []
-        voice = {1: ME, 2: OTHER}.get(int(samples[0]))
+        voice = {1: ME, 2: OTHER, 3: QUITE_ME}.get(int(samples[0]))
         return [Speech(start, self.position, voice)]
 
     def finish(self):
@@ -226,6 +227,20 @@ def test_my_conversation_is_saved_and_others_are_not(desk):
     desk.update_until(Status.SAVING)
     desk.recorder.close()
     assert desk.files() == ["2"]
+
+
+def test_uncertain_voice_continues_a_conversation_but_never_starts_one(desk):
+    desk.update()
+    desk.microphone.hear(3, seconds=30)
+    time.sleep(0.1)
+    assert desk.update() is Status.LISTENING
+    desk.microphone.hear(1, seconds=2)
+    for _ in range(3):
+        desk.microphone.hear(2, seconds=100)
+        desk.microphone.hear(3)
+    desk.recorder.close()
+    (path,) = (desk.home / "recordings").iterdir()
+    assert transcribe.read_recording_info(path).duration == 30 + 2 + 303
 
 
 @pytest.mark.parametrize("change", ["lock", "evening", "pause"])
