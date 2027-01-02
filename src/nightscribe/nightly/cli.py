@@ -73,7 +73,7 @@ def install(args: argparse.Namespace) -> int:
     transcribe.load_model(DEFAULT_STT_MODEL)
     installer.install(HOME, args.memo_dir)
     installer.schedule_wake()
-    print(f"설치했어요. 평일 {installer.HOUR}:{installer.MINUTE}에 돌고, 메모는 {args.memo_dir}에 생겨요.")
+    print(f"설치했어요. 매일 {installer.HOUR}:{installer.MINUTE}에 돌고, 메모는 {args.memo_dir}에 생겨요.")
     return 0
 
 
@@ -114,7 +114,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     commands = parser.add_subparsers(required=True, metavar="명령")
     for name, action, text in (
-        ("install", install, "평일 밤마다 저절로 돌게 해요"),
+        ("install", install, "매일 밤마다 저절로 돌게 해요"),
         ("uninstall", uninstall, "예약을 지워요. 메모는 남겨요"),
         ("run", run, "지금 바로 한 번 돌려요"),
     ):
